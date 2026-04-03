@@ -25,6 +25,7 @@ func (s *Server) RegisterRoutes() http.Handler {
 	r.Get("/", s.HelloWorldHandler)
 
 	r.Get("/health", s.healthHandler)
+	r.Get("/db/version", s.dbVersionHandler)
 
 	return r
 }
@@ -43,5 +44,23 @@ func (s *Server) HelloWorldHandler(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) healthHandler(w http.ResponseWriter, r *http.Request) {
 	jsonResp, _ := json.Marshal(s.db.Health())
+	_, _ = w.Write(jsonResp)
+}
+
+func (s *Server) dbVersionHandler(w http.ResponseWriter, r *http.Request) {
+	version, err := s.db.Version(r.Context())
+	if err != nil {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(err.Error()))
+		return
+	}
+
+	resp := map[string]string{"version": version}
+	jsonResp, err := json.Marshal(resp)
+	if err != nil {
+		log.Printf("error handling JSON marshal. Err: %v", err)
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
 	_, _ = w.Write(jsonResp)
 }

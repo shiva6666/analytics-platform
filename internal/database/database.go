@@ -19,6 +19,9 @@ type Service interface {
 	// The keys and values in the map are service-specific.
 	Health() map[string]string
 
+	// Version returns the database version string.
+	Version(ctx context.Context) (string, error)
+
 	// Close terminates the database connection.
 	// It returns an error if the connection cannot be closed.
 	Close() error
@@ -26,38 +29,55 @@ type Service interface {
 
 type service struct {
 	db *sql.DB
+
+	databaseName string
 }
 
 var (
-	database   = os.Getenv("BLUEPRINT_DB_DATABASE")
-	password   = os.Getenv("BLUEPRINT_DB_PASSWORD")
-	username   = os.Getenv("BLUEPRINT_DB_USERNAME")
-	port       = os.Getenv("BLUEPRINT_DB_PORT")
-	host       = os.Getenv("BLUEPRINT_DB_HOST")
-	schema     = os.Getenv("BLUEPRINT_DB_SCHEMA")
 	dbInstance *service
 )
 
-func New() Service {
+func New() (Service, error) {
 	// Reuse Connection
 	if dbInstance != nil {
-		return dbInstance
+		return dbInstance, nil
 	}
-	connStr := fmt.Sprintf("postgres://%s:%s@%s:%s/%s?sslmode=disable&search_path=%s", username, password, host, port, database, schema)
+
+	databaseName := os.Getenv("BLUEPRINT_DB_DATABASE")
+	password := os.Getenv("BLUEPRINT_DB_PASSWORD")
+	username := os.Getenv("BLUEPRINT_DB_USERNAME")
+	port := os.Getenv("BLUEPRINT_DB_PORT")
+	host := os.Getenv("BLUEPRINT_DB_HOST")
+	schema := os.Getenv("BLUEPRINT_DB_SCHEMA")
+	sslmode := os.Getenv("BLUEPRINT_DB_SSLMODE")
+	databaseURL := os.Getenv("DATABASE_URL")
+
+	var connStr string
+	if databaseURL != "" {
+		connStr = databaseURL
+	} else {
+		if sslmode == "" {
+			sslmode = "require" // Default to require for cloud databases like Neon
+		}
+		connStr = fmt.Sprintf("postgres://%s:%s@%s:%s/%s?sslmode=%s&search_path=%s", username, password, host, port, databaseName, sslmode, schema)
+	}
 	db, err := sql.Open("pgx", connStr)
 	if err != nil {
-		log.Fatal(err)
+		return nil, err
 	}
 	dbInstance = &service{
-		db: db,
+		db:           db,
+		databaseName: databaseName,
 	}
-	return dbInstance
+	return dbInstance, nil
 }
 
 // Health checks the health of the database connection by pinging the database.
 // It returns a map with keys indicating various health statistics.
 func (s *service) Health() map[string]string {
-	ctx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
+	// 1s is often too short for cloud DBs (DNS/TLS handshake can exceed this).
+	// Health should report status, not terminate the whole process.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
 	stats := make(map[string]string)
@@ -67,7 +87,7 @@ func (s *service) Health() map[string]string {
 	if err != nil {
 		stats["status"] = "down"
 		stats["error"] = fmt.Sprintf("db down: %v", err)
-		log.Fatalf("db down: %v", err) // Log the error and terminate the program
+		log.Printf("db down: %v", err)
 		return stats
 	}
 
@@ -105,11 +125,17 @@ func (s *service) Health() map[string]string {
 	return stats
 }
 
+func (s *service) Version(ctx context.Context) (string, error) {
+	var version string
+	err := s.db.QueryRowContext(ctx, "select version()").Scan(&version)
+	return version, err
+}
+
 // Close closes the database connection.
 // It logs a message indicating the disconnection from the specific database.
 // If the connection is successfully closed, it returns nil.
 // If an error occurs while closing the connection, it returns the error.
 func (s *service) Close() error {
-	log.Printf("Disconnected from database: %s", database)
+	log.Printf("Disconnected from database: %s", s.databaseName)
 	return s.db.Close()
 }
