@@ -13,6 +13,12 @@ import (
 	_ "github.com/joho/godotenv/autoload"
 )
 
+type User struct {
+	ID           int64  `json:"id"`
+	Email        string `json:"email"`
+	PasswordHash string `json:"-"` // "-" means never include in JSON response
+}
+
 // Service represents a service that interacts with a database.
 type Service interface {
 	// Health returns a map of health status information.
@@ -21,6 +27,13 @@ type Service interface {
 
 	// Version returns the database version string.
 	Version(ctx context.Context) (string, error)
+
+	// InsertCollectEvent stores one analytics collect payload; returns the new row id.
+	InsertCollectEvent(ctx context.Context, ev CollectEvent) (int64, error)
+	GetCollectEvents(ctx context.Context, ev CollectEvent) ([]CollectEvent, error)
+	GetStats(ctx context.Context, domain string, from, to time.Time) (Stats, error)
+	CreateUser(ctx context.Context, email, passwordHash string) (int64, error)
+	GetUserByEmail(ctx context.Context, email string) (User, error)
 
 	// Close terminates the database connection.
 	// It returns an error if the connection cannot be closed.

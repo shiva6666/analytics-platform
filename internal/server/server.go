@@ -15,13 +15,16 @@ import (
 type Server struct {
 	port int
 
-	db database.Service
+	db  database.Service
+	hub *Hub
 }
 
 func NewServer() (*http.Server, error) {
 	port, _ := strconv.Atoi(os.Getenv("PORT"))
 
 	db, err := database.New()
+	hub := newHub()
+	go hub.Run()
 	if err != nil {
 		return nil, err
 	}
@@ -29,7 +32,8 @@ func NewServer() (*http.Server, error) {
 	NewServer := &Server{
 		port: port,
 
-		db: db,
+		db:  db,
+		hub: hub,
 	}
 
 	// Declare Server config
